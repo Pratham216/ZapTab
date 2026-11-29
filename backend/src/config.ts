@@ -6,6 +6,25 @@ dotenv.config({ path: path.resolve(__dirname, "../.env") });
 export type ParserMode = "local" | "vision" | "openrouter";
 export type VisionProvider = "openrouter" | "nvidia";
 
+export const isProduction =
+  process.env.NODE_ENV === "production" || Boolean(process.env.RENDER);
+
+const DEV_JWT_SECRET = "dev-secret-change-in-production";
+const PLACEHOLDER_JWT_SECRETS = new Set([DEV_JWT_SECRET, "change-me-in-production"]);
+
+function resolveJwtSecret(): string {
+  const secret = process.env.JWT_SECRET?.trim() ?? "";
+  const usable = secret.length >= 32 && !PLACEHOLDER_JWT_SECRETS.has(secret);
+  if (usable) return secret;
+  if (isProduction) {
+    throw new Error(
+      "JWT_SECRET must be set to a random value of at least 32 characters in production."
+    );
+  }
+  console.warn("JWT_SECRET not set (or too short); using an insecure development secret.");
+  return DEV_JWT_SECRET;
+}
+
 export const config = {
   port: parseInt(process.env.PORT ?? "3001", 10),
   mongoUri: process.env.MONGODB_URI ?? "mongodb://localhost:27017/zaptab",
@@ -30,7 +49,7 @@ export const config = {
   appUrl: process.env.APP_URL ?? "",
   lanIp: process.env.LAN_IP ?? "",
   frontendPort: parseInt(process.env.FRONTEND_PORT ?? "5173", 10),
-  jwtSecret: process.env.JWT_SECRET ?? "dev-secret-change-in-production",
+  jwtSecret: resolveJwtSecret(),
   roomExpiryMs: parseInt(process.env.ROOM_EXPIRY_HOURS ?? "24", 10) * 60 * 60 * 1000,
   clerkSecretKey: process.env.CLERK_SECRET_KEY ?? "",
   cloudinaryCloudName: process.env.CLOUDINARY_CLOUD_NAME ?? "",

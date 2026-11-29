@@ -1,3 +1,5 @@
+import { apiRequest } from "./client";
+
 export interface BillItem {
   id: string;
   name: string;
@@ -38,15 +40,10 @@ export interface Bill {
   updatedAt: string;
 }
 
-const API_BASE = "/api";
 
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, options);
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new Error(body.error || `Request failed: ${res.status}`);
-  }
-  return res.json();
+/** Bill endpoints check ownership, so always send the signed-in token. */
+function request<T>(path: string, options?: RequestInit): Promise<T> {
+  return apiRequest<T>(path, options);
 }
 
 export async function uploadBill(file: File): Promise<{ id: string; status: string }> {

@@ -5,6 +5,7 @@ import {
   requireUser,
   signUserToken,
 } from "../middleware/auth";
+import { authIpLimiter, guestSessionLimiter, loginEmailLimiter } from "../middleware/rateLimit";
 import { verifyClerkToken } from "../services/clerk";
 import { IUser } from "../models/User";
 import {
@@ -17,6 +18,7 @@ import {
 } from "../services/userService";
 
 const router = Router();
+
 
 function issueUserSession(user: IUser) {
   const token = signUserToken({
@@ -32,12 +34,12 @@ function issueUserSession(user: IUser) {
   };
 }
 
-router.post("/guest", (_req, res) => {
+router.post("/guest", guestSessionLimiter, (_req, res) => {
   const session = createGuestSession();
   res.json(session);
 });
 
-router.post("/register", async (req, res) => {
+router.post("/register", authIpLimiter, async (req, res) => {
   try {
     const { email, password, name } = req.body ?? {};
     const user = await registerUserWithPassword({
@@ -54,7 +56,7 @@ router.post("/register", async (req, res) => {
   }
 });
 
-router.post("/login", async (req, res) => {
+router.post("/login", authIpLimiter, loginEmailLimiter, async (req, res) => {
   try {
     const { email, password } = req.body ?? {};
     const user = await loginUserWithPassword({
@@ -74,7 +76,7 @@ router.post("/login", async (req, res) => {
   }
 });
 
-router.post("/sync", async (req, res) => {
+router.post("/sync", authIpLimiter, async (req, res) => {
   try {
     const header = req.headers.authorization;
     if (!header?.startsWith("Bearer ")) {

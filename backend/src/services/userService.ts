@@ -60,6 +60,11 @@ export async function findOrCreateUserFromClerk(input: {
     let changed = false;
     if (user.clerkId !== input.clerkId) {
       user.clerkId = input.clerkId;
+      // A password set through /auth/register was never email-verified, so
+      // whoever set it may not own this inbox. Clerk has verified it; drop the
+      // password so the verified owner is the only one who can sign in.
+      // Changing clerkId also invalidates tokens issued to the old identity.
+      user.passwordHash = undefined;
       changed = true;
     }
     if (normalizedEmail && user.email !== normalizedEmail) {
@@ -89,6 +94,7 @@ export async function findOrCreateUserFromClerk(input: {
       const existing = await User.findOne({ email: normalizedEmail });
       if (existing) {
         existing.clerkId = input.clerkId;
+        existing.passwordHash = undefined;
         if (input.name && existing.name !== input.name) existing.name = input.name;
         await existing.save();
         return existing;
@@ -111,19 +117,13 @@ export async function registerUserWithPassword(input: {
   });
 
   if (existing) {
-    // Account already has a password — they should just sign in.
-    if (existing.passwordHash) {
-      throw new Error("An account with this email already exists. Sign in instead.");
-    }
-
-    // Account was created via Clerk (OAuth) and has no password yet.
-    // Upgrade it so this email can be used with password auth going forward.
-    existing.passwordHash = await bcrypt.hash(input.password, PASSWORD_ROUNDS);
-    if (input.name.trim()) existing.name = input.name.trim();
-    // Switch clerkId to local-auth format so login lookup works.
-    existing.clerkId = clerkId;
-    await existing.save();
-    return existing;
+    // Never attach a password to an existing account: the email isn't
+    // verified here, so that would let anyone take over an OAuth account.
+    throw new Error(
+      existing.passwordHash
+        ? "An account with this email already exists. Sign in instead."
+        : "An account with this email already exists. Sign in with Google or Apple."
+    );
   }
 
   const passwordHash = await bcrypt.hash(input.password, PASSWORD_ROUNDS);
@@ -145,20 +145,14 @@ export async function loginUserWithPassword(input: {
   const email = assertValidCredentials(input.email, input.password);
   const user = await User.findOne({ email });
 
-  if (!user) {
-    throw new Error("No account found for this email. Sign up first.");
-  }
-
-  if (!user.passwordHash) {
-    // Account exists but was created via Clerk — no password set yet.
+  // One message for every failure so the endpoint doesn't reveal which
+  // emails have accounts.
+  const ok =
+    !!user?.passwordHash && (await bcrypt.compare(input.password, user.passwordHash));
+  if (!user || !ok) {
     throw new Error(
-      "This account was set up without a password. Use Sign Up to add one."
+      "Incorrect email or password. If you signed up with Google or Apple, use that instead."
     );
-  }
-
-  const ok = await bcrypt.compare(input.password, user.passwordHash);
-  if (!ok) {
-    throw new Error("Incorrect password");
   }
 
   return user;

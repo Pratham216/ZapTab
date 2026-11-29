@@ -1,5 +1,7 @@
 import { Router } from "express";
 import { requireAuth, requireUser } from "../middleware/auth";
+import { roomLookupLimiter } from "../middleware/rateLimit";
+import mongoose from "mongoose";
 import {
   createRoom,
   getRoomByCode,
@@ -18,7 +20,7 @@ const router = Router();
 router.post("/", requireAuth, async (req, res) => {
   try {
     const { billId, hostName, hostUpiId } = req.body;
-    if (!billId) {
+    if (!billId || !mongoose.isValidObjectId(billId)) {
       res.status(400).json({ error: "billId is required" });
       return;
     }
@@ -58,8 +60,8 @@ router.post("/", requireAuth, async (req, res) => {
   }
 });
 
-router.get("/:code", async (req, res) => {
-  const room = await getRoomByCode(req.params.code);
+router.get("/:code", roomLookupLimiter, async (req, res) => {
+  const room = await getRoomByCode(String(req.params.code));
   if (!room) {
     res.status(404).json({ error: "Room not found" });
     return;
@@ -148,7 +150,7 @@ router.post("/:code/payments/mark-paid", requireAuth, async (req, res) => {
   }
 });
 
-router.post("/:code/join", requireAuth, async (req, res) => {
+router.post("/:code/join", roomLookupLimiter, requireAuth, async (req, res) => {
   try {
     const { name, avatarUrl } = req.body;
     const { room, participant } = await joinRoom(

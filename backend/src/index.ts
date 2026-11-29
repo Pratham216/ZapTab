@@ -10,17 +10,23 @@ import roomsRouter from "./routes/rooms";
 import { startCleanupScheduler } from "./services/cleanup";
 import { initSocket } from "./sockets";
 import { corsOptions } from "./config/cors";
+import multer from "multer";
+import { apiLimiter } from "./middleware/rateLimit";
 import { logNetworkInfo } from "./utils/networkUrl";
 
 const app = express();
 
+// Render (and Netlify in front of it) are reverse proxies; trust the first hop
+// so req.ip is the caller rather than the load balancer.
+app.set("trust proxy", 1);
 app.use(cors(corsOptions));
-app.use(express.json());
+app.use(express.json({ limit: "200kb" }));
 
 app.get("/health", (_req, res) => {
   res.json({ status: "ok" });
 });
 
+app.use(apiLimiter);
 app.use("/auth", authRouter);
 app.use("/users", usersRouter);
 app.use("/bills", billsRouter);
@@ -33,8 +39,19 @@ app.use(
     res: express.Response,
     _next: express.NextFunction
   ) => {
+    if (err instanceof multer.MulterError) {
+      const message =
+        err.code === "LIMIT_FILE_SIZE" ? "Image is too large (max 10 MB)" : "Invalid upload";
+      res.status(400).json({ error: message });
+      return;
+    }
+    if (err.message?.startsWith("Only image files")) {
+      res.status(400).json({ error: err.message });
+      return;
+    }
     console.error(err);
-    res.status(500).json({ error: err.message || "Internal server error" });
+    // Don't send internal error details to clients.
+    res.status(500).json({ error: "Internal server error" });
   }
 );
 

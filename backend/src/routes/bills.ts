@@ -10,7 +10,8 @@ import { ensureTempDir, deleteTempFile } from "../services/ocr";
 import { processBill, serializeBill } from "../services/billProcessor";
 import { config } from "../config";
 
-import { optionalAuth } from "../middleware/auth";
+import { optionalAuth, requireUser } from "../middleware/auth";
+import { uploadIpLimiter, uploadUserLimiter } from "../middleware/rateLimit";
 
 const router = Router();
 
@@ -39,7 +40,7 @@ const upload = multer({
   },
 });
 
-router.post("/upload", optionalAuth, upload.single("file"), async (req, res) => {
+router.post("/upload", uploadIpLimiter, requireUser, uploadUserLimiter, upload.single("file"), async (req, res) => {
   try {
     if (!req.file) {
       res.status(400).json({ error: "No file uploaded" });
@@ -209,8 +210,8 @@ router.patch("/:id", async (req, res) => {
     isManuallyModified,
   } = req.body;
 
-  if (restaurantName !== undefined) bill.restaurantName = restaurantName;
-  if (billDate !== undefined) bill.billDate = billDate;
+  if (restaurantName !== undefined) bill.restaurantName = String(restaurantName).slice(0, 200);
+  if (billDate !== undefined) bill.billDate = String(billDate).slice(0, 50);
   if (Array.isArray(taxes)) bill.taxes = taxes;
   if (serviceCharge !== undefined) bill.serviceCharge = Number(serviceCharge);
   if (subtotal !== undefined) bill.subtotal = Number(subtotal);
@@ -266,7 +267,7 @@ router.patch("/:id/items/:itemId", async (req, res) => {
     return;
   }
 
-  const item = bill.items.id(req.params.itemId);
+  const item = bill.items.id(String(req.params.itemId));
   if (!item) {
     res.status(404).json({ error: "Item not found" });
     return;
@@ -296,7 +297,7 @@ router.delete("/:id/items/:itemId", async (req, res) => {
     return;
   }
 
-  const item = bill.items.id(req.params.itemId);
+  const item = bill.items.id(String(req.params.itemId));
   if (!item) {
     res.status(404).json({ error: "Item not found" });
     return;
@@ -319,6 +320,11 @@ router.post("/:id/retry", async (req, res) => {
   const bill = await Bill.findById(req.params.id);
   if (!bill) {
     res.status(404).json({ error: "Bill not found" });
+    return;
+  }
+
+  if (bill.status === "processing") {
+    res.status(409).json({ error: "This bill is already being processed" });
     return;
   }
 
