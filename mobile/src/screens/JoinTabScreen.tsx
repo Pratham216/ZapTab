@@ -10,7 +10,7 @@ import {
 } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { Ionicons } from "@expo/vector-icons";
-import { useNavigation } from "@react-navigation/native";
+import { useNavigation, useRoute, type RouteProp } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import {
   Button,
@@ -25,6 +25,7 @@ import { useToast } from "../contexts/ToastContext";
 import { colors, fontSize, radius, spacing } from "../theme";
 import { formatSavedAt } from "../lib/formatters";
 import type { RootStackParamList } from "../navigation/AppNavigator";
+import type { TabParamList } from "../navigation/TabNavigator";
 
 export default function JoinTabScreen() {
   const navigation =
@@ -41,6 +42,17 @@ export default function JoinTabScreen() {
   useEffect(() => {
     void getRecentRooms().then(setRecentRooms);
   }, []);
+
+  // Opened from an invite link: fill in the code and go straight to the name step.
+  const route = useRoute<RouteProp<TabParamList, "Join">>();
+  const linkCode = route.params?.code;
+  useEffect(() => {
+    if (!linkCode) return;
+    setCode(linkCode.toUpperCase());
+    setStep("name");
+    setError(null);
+    navigation.setParams({ code: undefined } as never);
+  }, [linkCode, navigation]);
 
   useEffect(() => {
     if (user?.name && !name) {

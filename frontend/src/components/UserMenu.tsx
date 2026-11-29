@@ -1,10 +1,14 @@
 import { useState, useRef, useEffect } from "react";
 import { useUser, useClerk } from "@clerk/clerk-react";
+import { useQueryClient } from "@tanstack/react-query";
 import UserAvatar from "./UserAvatar";
+import { clearUserSession } from "../lib/auth";
+import { setCachedUser } from "../hooks/useAuthSync";
 
 export default function UserMenu() {
   const { user, isLoaded } = useUser();
   const { signOut, openUserProfile } = useClerk();
+  const queryClient = useQueryClient();
   const [isOpen, setIsOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -115,7 +119,11 @@ export default function UserMenu() {
             type="button"
             onClick={() => {
               setIsOpen(false);
-              signOut({ redirectUrl: "/" });
+              // Drop the app token now; otherwise API calls keep using the old account.
+              clearUserSession();
+              setCachedUser(null);
+              queryClient.clear();
+              void signOut({ redirectUrl: "/" });
             }}
             className="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium text-neutral-300 rounded-xl hover:bg-red-500/10 hover:text-red-400 transition-colors duration-150 cursor-pointer text-left"
             role="menuitem"

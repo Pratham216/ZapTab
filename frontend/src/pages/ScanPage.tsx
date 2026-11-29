@@ -1,6 +1,8 @@
 import { useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { uploadBill } from "../api/bills";
+import { Link, useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { getRecentBills, uploadBill, type RecentBill } from "../api/bills";
+import { computeGrandTotal } from "../lib/billTotals";
 import { trackEvent } from "../lib/analytics";
 
 export default function ScanPage() {
@@ -9,6 +11,10 @@ export default function ScanPage() {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
+  const { data: recentBills } = useQuery({
+    queryKey: ["recent-bills"],
+    queryFn: getRecentBills,
+  });
 
   async function handleFile(file: File) {
     if (!file.type.startsWith("image/") && !/\.(jpe?g|png|webp)$/i.test(file.name)) {
@@ -187,6 +193,10 @@ export default function ScanPage() {
         </div>
       )}
 
+      {recentBills && recentBills.length > 0 && (
+        <RecentBills bills={recentBills} />
+      )}
+
       <div className="rounded-2xl bg-neutral-900/60 border border-neutral-800 p-6">
         <p className="text-sm font-semibold text-neutral-200">How it works</p>
         <div className="mt-4 grid gap-4 sm:grid-cols-3">
@@ -208,5 +218,55 @@ export default function ScanPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+function RecentBills({ bills }: { bills: RecentBill[] }) {
+  return (
+    <section className="space-y-3">
+      <h3 className="text-sm font-semibold text-neutral-200">Your recent bills</h3>
+      <ul className="divide-y divide-neutral-800 rounded-2xl border border-neutral-800 bg-neutral-900/60">
+        {bills.map((bill) => {
+          const href = bill.roomCode ? `/room/${bill.roomCode}` : `/bill/${bill.id}`;
+          const total =
+            bill.status === "parsed" ? computeGrandTotal(bill) : null;
+          return (
+            <li key={bill.id}>
+              <Link
+                to={href}
+                className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-neutral-800/50 transition-colors"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium text-neutral-100">
+                    {bill.restaurantName || "Untitled bill"}
+                  </p>
+                  <p className="text-xs text-neutral-500">
+                    {new Date(bill.createdAt).toLocaleDateString()}
+                    {bill.status === "failed" && " · couldn't read"}
+                    {bill.status === "processing" && " · reading…"}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-3">
+                  {total !== null && (
+                    <span className="text-sm font-mono text-neutral-300">
+                      ₹{total.toFixed(2)}
+                    </span>
+                  )}
+                  <span
+                    className={
+                      bill.roomCode
+                        ? "badge-gold"
+                        : "text-xs text-neutral-400"
+                    }
+                  >
+                    {bill.roomCode ? `Room ${bill.roomCode}` : "Not shared"}
+                  </span>
+                </div>
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }

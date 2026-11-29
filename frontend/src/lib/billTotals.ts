@@ -40,15 +40,32 @@ export function getTotalTax(bill: {
   return bill.tax ?? 0;
 }
 
+/** Grand total is always derived: items + taxes + service charge + tip - discount. */
+export function computeGrandTotal(bill: {
+  subtotal?: number;
+  items: { price: number }[];
+  tax?: number;
+  taxes?: { amount: number }[];
+  serviceCharge?: number;
+  discount?: number;
+  tip?: number;
+}): number {
+  const subtotal = bill.subtotal ?? sumItemPrices(bill.items);
+  return roundMoney(
+    subtotal +
+      getTotalTax(bill) +
+      (bill.serviceCharge ?? 0) +
+      (bill.tip ?? 0) -
+      (bill.discount ?? 0)
+  );
+}
+
 export function recalcBillFromItems(bill: Bill): Bill {
-  const subtotal = sumItemPrices(bill.items);
+  const subtotal = roundMoney(sumItemPrices(bill.items));
   const tax = getTotalTax(bill);
-  const grandTotal = bill.grandTotal ?? roundMoney(subtotal + tax + (bill.serviceCharge ?? 0));
-  return { ...bill, subtotal, tax, grandTotal };
+  return { ...bill, subtotal, tax, grandTotal: computeGrandTotal({ ...bill, subtotal }) };
 }
 
 export function recalcGrandTotal(bill: Bill): Bill {
-  const subtotal = bill.subtotal ?? sumItemPrices(bill.items);
-  const tax = getTotalTax(bill);
-  return { ...bill, tax, grandTotal: roundMoney(subtotal + tax + (bill.serviceCharge ?? 0)) };
+  return recalcBillFromItems(bill);
 }

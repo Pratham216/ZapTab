@@ -3,8 +3,25 @@ const GUEST_ID_KEY = "zaptab_guest_id";
 const USER_TOKEN_KEY = "zaptab_user_token";
 const USER_GUEST_ID_KEY = "zaptab_user_guest_id";
 
+/**
+ * Guest identity lives in localStorage so reopening a join link (new tab,
+ * WhatsApp in-app browser closing and reopening) keeps the same person and
+ * their picks. Older builds kept it in sessionStorage; move it over once.
+ */
 function guestStorage(): Storage {
-  return sessionStorage;
+  try {
+    if (!localStorage.getItem(TOKEN_KEY)) {
+      const oldToken = sessionStorage.getItem(TOKEN_KEY);
+      const oldGuestId = sessionStorage.getItem(GUEST_ID_KEY);
+      if (oldToken && oldGuestId) {
+        localStorage.setItem(TOKEN_KEY, oldToken);
+        localStorage.setItem(GUEST_ID_KEY, oldGuestId);
+      }
+    }
+  } catch {
+    // Storage blocked (private mode): fall through and use what we can.
+  }
+  return localStorage;
 }
 
 function userStorage(): Storage {
@@ -67,8 +84,16 @@ export async function resolveApiToken(preferGuest = false): Promise<string> {
   return ensureGuestSession();
 }
 
-/** New guest identity — use when joining so each person/tab is separate */
-export async function createFreshGuestSession(): Promise<string> {
+/**
+ * The identity used inside rooms: the signed-in account when there is one,
+ * otherwise this browser's guest. Joining, picking items, paying and leaving
+ * must all use the same one, or the server won't recognise the participant.
+ */
+export async function resolveRoomToken(): Promise<string> {
+  return resolveApiToken(false);
+}
+
+async function createFreshGuestSession(): Promise<string> {
   const res = await fetch("/api/auth/guest", { method: "POST" });
   if (!res.ok) throw new Error("Failed to create guest session");
   const data = (await res.json()) as { token: string; guestId: string };
