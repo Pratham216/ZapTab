@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { AppState } from "react-native";
 import { io, type Socket } from "socket.io-client";
 import { getApiUrl } from "../lib/config";
 
@@ -33,6 +34,8 @@ export function useSocket(
     }) => void;
     onPaymentMarked?: () => void;
     onUpiUpdated?: (data: { hostUpiId: string }) => void;
+    /** Called after the socket reconnects (or the app returns to foreground), so callers can refetch what they missed. */
+    onReconnect?: () => void;
   }
 ) {
   const handlersRef = useRef(handlers);
@@ -44,6 +47,17 @@ export function useSocket(
     const s = getSocket();
     const code = roomCode.toUpperCase();
     s.emit("room:join", code);
+
+    // Socket.io gives a new server-side socket after every reconnect (network
+    // blip, phone backgrounded, server restart), which is in no rooms. Rejoin
+    // and let the screen refetch what it missed while disconnected.
+    let hasConnectedBefore = s.connected;
+    const onConnect = () => {
+      s.emit("room:join", code);
+      if (hasConnectedBefore) handlersRef.current.onReconnect?.();
+      hasConnectedBefore = true;
+    };
+    s.on("connect", onConnect);
 
     const onJoin = () => handlersRef.current.onParticipantJoined?.();
     const onLeave = () => handlersRef.current.onParticipantLeft?.();
@@ -63,7 +77,16 @@ export function useSocket(
     s.on("payment:marked", onPayment);
     s.on("room:upi-updated", onUpi);
 
+    // Coming back to the foreground: make sure we're connected and catch up.
+    const appStateSub = AppState.addEventListener("change", (state) => {
+      if (state !== "active") return;
+      if (!s.connected) s.connect();
+      handlersRef.current.onReconnect?.();
+    });
+
     return () => {
+      appStateSub.remove();
+      s.off("connect", onConnect);
       s.off("participant:joined", onJoin);
       s.off("participant:left", onLeave);
       s.off("item:selection-changed", onSelection);

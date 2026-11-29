@@ -49,8 +49,7 @@ export async function joinRoom(
     {
       method: "POST",
       body: JSON.stringify({ name }),
-    },
-    "guest"
+    }
   );
 }
 

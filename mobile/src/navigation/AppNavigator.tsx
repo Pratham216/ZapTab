@@ -1,6 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
-import { NavigationContainer, DarkTheme } from "@react-navigation/native";
+import {
+  NavigationContainer,
+  DarkTheme,
+  createNavigationContainerRef,
+} from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import TabNavigator from "./TabNavigator";
 import BillReviewScreen from "../screens/BillReviewScreen";
@@ -8,6 +12,8 @@ import RoomScreen from "../screens/RoomScreen";
 import StatusScreen from "../screens/StatusScreen";
 import SignInScreen from "../screens/SignInScreen";
 import OnboardingScreen from "../screens/OnboardingScreen";
+import GuestJoinScreen from "../screens/GuestJoinScreen";
+import { usePendingJoinCode } from "../hooks/usePendingJoinCode";
 import {
   AnimatedSplashScreen,
   Button,
@@ -17,13 +23,22 @@ import { useAuth } from "../contexts/AuthContext";
 import { colors, spacing, typography } from "../theme";
 
 export type RootStackParamList = {
-  Main: undefined;
+  Main: { screen?: "Join"; params?: { code?: string } } | undefined;
   BillReview: { billId: string; focusSplit?: boolean; imageUri?: string };
   Room: { code: string };
   Status: undefined;
 };
 
+/** Signed-out visitor who opened an invite link. "Main" is the join form so leaving the room lands back on it. */
+export type GuestStackParamList = {
+  Main: { code: string };
+  Room: { code: string };
+  BillReview: { billId: string; focusSplit?: boolean; imageUri?: string };
+};
+
 const Stack = createNativeStackNavigator<RootStackParamList>();
+const GuestStack = createNativeStackNavigator<GuestStackParamList>();
+const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
 const theme = {
   ...DarkTheme,
@@ -64,9 +79,24 @@ function BootstrapError({
   );
 }
 
-function MainAppNavigator() {
+function MainAppNavigator({
+  joinCode,
+  onJoinHandled,
+}: {
+  joinCode: string | null;
+  onJoinHandled: () => void;
+}) {
+  const [navReady, setNavReady] = useState(false);
+
+  // Invite link opened while signed in: open the Join tab with the code filled in.
+  useEffect(() => {
+    if (!joinCode || !navReady || !navigationRef.isReady()) return;
+    navigationRef.navigate("Main", { screen: "Join", params: { code: joinCode } });
+    onJoinHandled();
+  }, [joinCode, navReady, onJoinHandled]);
+
   return (
-    <NavigationContainer theme={theme}>
+    <NavigationContainer theme={theme} ref={navigationRef} onReady={() => setNavReady(true)}>
       <Stack.Navigator
         screenOptions={{
           headerShown: false,
@@ -83,8 +113,44 @@ function MainAppNavigator() {
   );
 }
 
+function GuestJoinNavigator({ code, onSignIn }: { code: string; onSignIn: () => void }) {
+  return (
+    <NavigationContainer theme={theme}>
+      <GuestStack.Navigator
+        screenOptions={{
+          headerShown: false,
+          contentStyle: { backgroundColor: colors.background },
+          animation: "slide_from_right",
+        }}
+      >
+        <GuestStack.Screen name="Main" initialParams={{ code }}>
+          {(props) => <GuestJoinScreen {...props} onSignIn={onSignIn} />}
+        </GuestStack.Screen>
+        {/* Room and bill screens are typed for the main stack; the route names and params match. */}
+        <GuestStack.Screen name="Room" component={RoomScreen as never} />
+        <GuestStack.Screen name="BillReview" component={BillReviewScreen as never} />
+      </GuestStack.Navigator>
+    </NavigationContainer>
+  );
+}
+
 export default function AppNavigator() {
   const { phase, error, refresh } = useAuth();
+  const pendingJoin = usePendingJoinCode();
+  // Code a signed-out visitor is joining as a guest; stays set while they're in the room.
+  const [guestJoinCode, setGuestJoinCode] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (phase === "sign_in" && pendingJoin.code) {
+      setGuestJoinCode(pendingJoin.code);
+      pendingJoin.clear();
+    }
+  }, [phase, pendingJoin]);
+
+  // Once signed in, the guest flow is over.
+  useEffect(() => {
+    if (phase !== "sign_in") setGuestJoinCode(null);
+  }, [phase]);
   const [splashVisible, setSplashVisible] = useState(true);
 
   const isReady = phase !== "loading" && phase !== "syncing";
@@ -95,6 +161,8 @@ export default function AppNavigator() {
         <BootstrapLoading
           message={phase === "syncing" ? "Syncing your account…" : undefined}
         />
+      ) : phase === "sign_in" && guestJoinCode ? (
+        <GuestJoinNavigator code={guestJoinCode} onSignIn={() => setGuestJoinCode(null)} />
       ) : phase === "sign_in" ? (
         <SignInScreen />
       ) : phase === "onboarding" ? (
@@ -102,7 +170,7 @@ export default function AppNavigator() {
       ) : phase === "error" ? (
         <BootstrapError error={error} onRetry={refresh} />
       ) : (
-        <MainAppNavigator />
+        <MainAppNavigator joinCode={pendingJoin.code} onJoinHandled={pendingJoin.clear} />
       )}
 
       {splashVisible && (

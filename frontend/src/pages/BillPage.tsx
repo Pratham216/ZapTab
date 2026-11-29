@@ -14,7 +14,15 @@ import {
 } from "../api/bills";
 import { createRoom } from "../api/rooms";
 import { getCurrentUser } from "../api/users";
-import { recalcBillFromItems, recalcGrandTotal, sumItemPrices, applyItemFieldUpdate, getTotalTax } from "../lib/billTotals";
+import {
+  recalcBillFromItems,
+  recalcGrandTotal,
+  sumItemPrices,
+  applyItemFieldUpdate,
+  getTotalTax,
+  computeGrandTotal,
+  roundMoney,
+} from "../lib/billTotals";
 import { useDebouncedCallback } from "../hooks/useDebouncedCallback";
 import AnimatedEllipsis from "../components/AnimatedEllipsis";
 import { trackEvent } from "../lib/analytics";
@@ -248,7 +256,7 @@ function BillEditor({ bill: initialBill }: { bill: Bill }) {
   const draftRef = useRef(draft);
   const lastSavedRef = useRef(initialBill);
   const dirtyRef = useRef(false);
-  const savingRef = useRef(false);
+  const savePromiseRef = useRef<Promise<boolean> | null>(null);
 
   draftRef.current = draft;
 
@@ -256,29 +264,47 @@ function BillEditor({ bill: initialBill }: { bill: Bill }) {
     void flushSave();
   }, 500);
 
-  async function flushSave() {
-    if (!dirtyRef.current || savingRef.current) return;
+  /** Saves the current draft once. Joins a save already in flight. Resolves false on error. */
+  function flushSave(): Promise<boolean> {
+    if (savePromiseRef.current) return savePromiseRef.current;
+    if (!dirtyRef.current) return Promise.resolve(true);
 
     const snapshot = draftRef.current;
-    savingRef.current = true;
     setSaveError(null);
 
-    try {
-      const serverBill = await persistBillToServer(lastSavedRef.current, snapshot);
-      lastSavedRef.current = serverBill;
+    const run = (async () => {
+      try {
+        const serverBill = await persistBillToServer(lastSavedRef.current, snapshot);
+        lastSavedRef.current = serverBill;
 
-      if (billsMatchForSave(draftRef.current, snapshot)) {
-        dirtyRef.current = false;
-        setDraft(serverBill);
-        queryClient.setQueryData(["bill", id], serverBill);
-      } else {
-        scheduleSave();
+        if (billsMatchForSave(draftRef.current, snapshot)) {
+          dirtyRef.current = false;
+          setDraft(serverBill);
+          queryClient.setQueryData(["bill", id], serverBill);
+        } else {
+          scheduleSave();
+        }
+        return true;
+      } catch (err) {
+        setSaveError(err instanceof Error ? err.message : "Failed to save changes");
+        return false;
+      } finally {
+        savePromiseRef.current = null;
       }
-    } catch (err) {
-      setSaveError(err instanceof Error ? err.message : "Failed to save changes");
-    } finally {
-      savingRef.current = false;
+    })();
+
+    savePromiseRef.current = run;
+    return run;
+  }
+
+  /** Waits for any in-flight save, then saves until nothing is left. False if a save failed. */
+  async function flushAllSaves(): Promise<boolean> {
+    for (let i = 0; i < 5; i++) {
+      if (!savePromiseRef.current && !dirtyRef.current) return true;
+      const ok = await flushSave();
+      if (!ok) return false;
     }
+    return !dirtyRef.current;
   }
 
   function updateDraft(updater: (current: Bill) => Bill) {
@@ -317,17 +343,23 @@ function BillEditor({ bill: initialBill }: { bill: Bill }) {
 
   async function handleAddItem() {
     try {
+      // Save pending edits first so the server response doesn't overwrite them.
+      if (!(await flushAllSaves())) return;
       const serverBill = await addBillItem(id, {
         name: "",
         price: 0,
         quantity: 1,
       });
       lastSavedRef.current = serverBill;
-      dirtyRef.current = false;
-      setDraft(recalcBillFromItems(serverBill));
       queryClient.setQueryData(["bill", id], serverBill);
       const newItem = serverBill.items.at(-1);
-      if (newItem) setFocusItemId(newItem.id);
+      if (newItem) {
+        // Keep anything typed while the request was running.
+        setDraft((current) =>
+          recalcBillFromItems({ ...current, items: [...current.items, newItem] })
+        );
+        setFocusItemId(newItem.id);
+      }
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : "Failed to add item");
     }
@@ -335,33 +367,43 @@ function BillEditor({ bill: initialBill }: { bill: Bill }) {
 
   async function handleDeleteItem(itemId: string) {
     try {
+      if (!(await flushAllSaves())) return;
       const serverBill = await deleteBillItem(id, itemId);
       lastSavedRef.current = serverBill;
-      dirtyRef.current = false;
-      setDraft(recalcBillFromItems(serverBill));
       queryClient.setQueryData(["bill", id], serverBill);
+      setDraft((current) =>
+        recalcBillFromItems({
+          ...current,
+          items: current.items.filter((item) => item.id !== itemId),
+        })
+      );
+      // Totals changed with the item; save them.
+      dirtyRef.current = true;
+      scheduleSave();
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : "Failed to delete item");
     }
   }
 
   const itemsTotal = sumItemPrices(draft.items);
-  const displaySubtotal = draft.subtotal ?? itemsTotal;
+  const displaySubtotal = roundMoney(itemsTotal);
   const displayTotalTax = getTotalTax(draft);
-  const displayGrandTotal =
-    draft.grandTotal ?? Math.round((displaySubtotal + displayTotalTax + draft.serviceCharge) * 100) / 100;
+  const displayGrandTotal = computeGrandTotal({ ...draft, subtotal: displaySubtotal });
+  const hasMultipleTaxLines = (draft.taxes ?? []).length > 1;
 
   async function handleCreateRoom() {
     if (!hostName.trim()) {
       setRoomError("Enter your name to create the room");
       return;
     }
-    if (dirtyRef.current) {
-      await flushSave();
-    }
     setRoomError(null);
     setCreatingRoom(true);
     try {
+      // Wait for every pending edit to reach the server before sharing the bill.
+      if (!(await flushAllSaves())) {
+        setRoomError("Couldn't save your latest changes. Fix the error and try again.");
+        return;
+      }
       const room = await createRoom(id, hostName.trim());
       trackEvent("room_created", { code: room.code, hostName: hostName.trim() });
       navigate(`/room/${room.code}`);
@@ -491,7 +533,7 @@ function BillEditor({ bill: initialBill }: { bill: Bill }) {
           onChange={(v) => handleBillFieldChange({ serviceCharge: v })}
         />
 
-        {(draft.taxes ?? []).map((t, idx) => (
+        {(draft.taxes ?? []).length > 1 && (draft.taxes ?? []).map((t, idx) => (
           <NumberField
             key={`${t.name}-${idx}`}
             label={t.name}
@@ -504,23 +546,24 @@ function BillEditor({ bill: initialBill }: { bill: Bill }) {
           />
         ))}
 
-        <NumberField
-          label="Total Tax"
-          value={displayTotalTax}
-          onChange={() => {}}
-        />
+        {hasMultipleTaxLines ? (
+          <NumberField label="Total tax" value={displayTotalTax} readOnly />
+        ) : (
+          // Zero or one tax line: edit it directly (creates the line if the parser found none).
+          <NumberField
+            label={draft.taxes?.[0]?.name || "Tax"}
+            value={displayTotalTax}
+            onChange={(v) => {
+              const existing = draft.taxes?.[0];
+              handleBillFieldChange({
+                taxes: [{ ...(existing ?? { name: "Tax" }), amount: v }],
+              });
+            }}
+          />
+        )}
 
-        <NumberField
-          label="Subtotal"
-          value={displaySubtotal}
-          onChange={(v) => handleBillFieldChange({ subtotal: v })}
-        />
-        <NumberField
-          label="Grand total"
-          value={displayGrandTotal}
-          onChange={(v) => handleBillFieldChange({ grandTotal: v })}
-          highlight
-        />
+        <NumberField label="Subtotal (items)" value={displaySubtotal} readOnly />
+        <NumberField label="Grand total" value={displayGrandTotal} readOnly highlight />
       </div>
 
       <div className="card-premium p-5 space-y-5">
@@ -699,11 +742,13 @@ function NumberField({
   value,
   onChange,
   highlight = false,
+  readOnly = false,
 }: {
   label: string;
   value: number;
-  onChange: (v: number) => void;
+  onChange?: (v: number) => void;
   highlight?: boolean;
+  readOnly?: boolean;
 }) {
   const [text, setText] = useState(String(value));
 
@@ -730,19 +775,24 @@ function NumberField({
           className={`w-full bg-transparent text-sm outline-none ${
             highlight ? "font-semibold text-amber-100" : "text-neutral-100"
           }`}
-          value={text}
+          value={readOnly ? value.toFixed(2) : text}
+          readOnly={readOnly}
+          tabIndex={readOnly ? -1 : undefined}
+          aria-readonly={readOnly}
           onChange={(e) => {
+            if (readOnly) return;
             setText(e.target.value);
             const parsed = parseFloat(e.target.value);
             if (Number.isFinite(parsed) && parsed >= 0) {
-              onChange(parsed);
+              onChange?.(parsed);
             }
           }}
           onBlur={() => {
+            if (readOnly) return;
             const parsed = parseFloat(text);
             const final = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
             setText(String(final));
-            onChange(final);
+            onChange?.(final);
           }}
         />
       </div>

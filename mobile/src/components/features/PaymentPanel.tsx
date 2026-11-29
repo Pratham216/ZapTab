@@ -65,12 +65,15 @@ export default function PaymentPanel({
 
   async function handlePayWithUpi() {
     if (!upiUrl) return;
-    const canOpen = await Linking.canOpenURL(upiUrl);
-    if (!canOpen) {
+    // Don't gate on canOpenURL: on Android 11+ it returns false for upi:// unless
+    // the app declares a <queries> entry, even when GPay/PhonePe are installed.
+    // openURL rejects if nothing can handle the link.
+    try {
+      setError(null);
+      await Linking.openURL(upiUrl);
+    } catch {
       setError("No UPI app found on this device");
-      return;
     }
-    await Linking.openURL(upiUrl);
   }
 
   if (isHost) {

@@ -112,6 +112,13 @@ export async function deleteBillItem(billId: string, itemId: string): Promise<Bi
   return request(`/bills/${billId}/items/${itemId}`, { method: "DELETE" });
 }
 
+export type RecentBill = Bill & { roomCode?: string };
+
+/** Bills this account uploaded, newest first, with the room code if one was created. */
+export async function getRecentBills(): Promise<RecentBill[]> {
+  return request("/bills/recent");
+}
+
 export async function retryBill(id: string): Promise<{ id: string; status: string }> {
   return request(`/bills/${id}/retry`, { method: "POST" });
 }

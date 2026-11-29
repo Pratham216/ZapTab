@@ -15,7 +15,7 @@ import type { RootStackParamList } from "./AppNavigator";
 
 export type TabParamList = {
   Bills: undefined;
-  Join: undefined;
+  Join: { code?: string } | undefined;
   Scan: undefined;
   Rooms: undefined;
   Profile: undefined;

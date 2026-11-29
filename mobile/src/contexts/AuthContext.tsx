@@ -11,6 +11,7 @@ import {
 import {
   clearAllSessions,
   clearUserSession,
+  ensureGuestSession,
   getStoredUserProfile,
   getStoredUserSession,
   saveStoredUserProfile,
@@ -55,6 +56,8 @@ interface AuthContextValue {
     name: string
   ) => Promise<void>;
   signOut: () => Promise<void>;
+  /** Signed-out visitor opened a join link: give them a guest identity without an account. */
+  startGuestSession: () => Promise<GuestSession>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -216,6 +219,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void syncWithClerk(activeSessionKey);
   }, [isClerkLoaded, isClerkSignedIn, clerkSessionId, syncWithClerk, setPhaseLogged]);
 
+  const startGuestSession = useCallback(async () => {
+    const guest = await ensureGuestSession();
+    setSession(guest);
+    return guest;
+  }, []);
+
   const reloadSession = useCallback(async () => {
     console.log("[AuthContext] reloadSession");
     const stored = await getStoredUserSession();
@@ -312,6 +321,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signInWithPassword,
       signUpWithPassword,
       signOut,
+      startGuestSession,
     }),
     [
       phase,
@@ -321,6 +331,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       error,
       syncWithClerk,
       reloadSession,
+      startGuestSession,
       completeOnboarding,
       signInWithPassword,
       signUpWithPassword,

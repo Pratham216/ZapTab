@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { getRoom, leaveRoom, setItemSelection } from "../api/rooms";
@@ -33,6 +33,15 @@ export default function RoomPage() {
     refetchInterval: 30000,
   });
 
+  // Opened the room URL without having joined (or from another browser): send them to join.
+  const isParticipant =
+    !!room && !!myGuestId && room.participants.some((p) => p.guestId === myGuestId);
+  useEffect(() => {
+    if (room && room.status === "open" && !isParticipant) {
+      navigate(`/join/${roomCode}`, { replace: true });
+    }
+  }, [room, isParticipant, roomCode, navigate]);
+
   useSocket(roomCode, {
     onParticipantJoined: () => {
       queryClient.invalidateQueries({ queryKey: ["room", roomCode] });
@@ -60,6 +69,9 @@ export default function RoomPage() {
       queryClient.setQueryData<Room>(["room", roomCode], (old) =>
         old ? { ...old, hostUpiId: data.hostUpiId } : old
       );
+    },
+    onReconnect: () => {
+      queryClient.invalidateQueries({ queryKey: ["room", roomCode] });
     },
   });
 

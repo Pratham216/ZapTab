@@ -26,6 +26,8 @@ export function useSocket(
       participantName: string;
     }) => void;
     onUpiUpdated?: (data: { hostUpiId: string }) => void;
+    /** Called after the socket reconnects (or the app returns to foreground), so callers can refetch what they missed. */
+    onReconnect?: () => void;
   }
 ) {
   const handlersRef = useRef(handlers);
@@ -37,6 +39,17 @@ export function useSocket(
     const s = getSocket();
     const code = roomCode.toUpperCase();
     s.emit("room:join", code);
+
+    // Socket.io gives a new server-side socket after every reconnect (network
+    // blip, phone backgrounded, server restart), which is in no rooms. Rejoin
+    // and let the screen refetch what it missed while disconnected.
+    let hasConnectedBefore = s.connected;
+    const onConnect = () => {
+      s.emit("room:join", code);
+      if (hasConnectedBefore) handlersRef.current.onReconnect?.();
+      hasConnectedBefore = true;
+    };
+    s.on("connect", onConnect);
 
     const onJoin = (p: unknown) => handlersRef.current.onParticipantJoined?.(p);
     const onLeave = (d: { id: string; guestId: string }) =>
@@ -59,6 +72,7 @@ export function useSocket(
     s.on("room:upi-updated", onUpi);
 
     return () => {
+      s.off("connect", onConnect);
       s.off("participant:joined", onJoin);
       s.off("participant:left", onLeave);
       s.off("item:selection-changed", onSelection);

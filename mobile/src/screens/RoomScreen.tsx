@@ -102,6 +102,7 @@ export default function RoomScreen({ navigation, route }: Props) {
     onUpiUpdated: (data) => {
       setRoom((old) => (old ? { ...old, hostUpiId: data.hostUpiId } : old));
     },
+    onReconnect: loadRoom,
   });
 
   async function copyLink() {
